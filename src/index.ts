@@ -58,23 +58,17 @@ async function main() {
         console.error('❌ Error: Invalid access token or user ID');
         process.exit(1);
       }
+      const server = new ThreadsMCPServer();
+      server.setClient(client);
+      console.error('🚀 Threads MCP Server starting...');
+      await server.run();
+      return;
     } else {
-      console.error('❌ Error: Missing authentication credentials');
-      console.error('');
-      console.error('Option 1 (Recommended): OAuth Authentication');
-      console.error('  Set these environment variables:');
-      console.error('    THREADS_APP_ID="your-app-id"');
-      console.error('    THREADS_APP_SECRET="your-app-secret"');
-      console.error('');
-      console.error('  Get these from: https://developers.facebook.com/');
-      console.error('  The server will automatically handle OAuth flow on first run.');
-      console.error('');
-      console.error('Option 2 (Legacy): Manual Token');
-      console.error('  Set these environment variables:');
-      console.error('    THREADS_ACCESS_TOKEN="your-access-token"');
-      console.error('    THREADS_USER_ID="your-user-id"');
-      console.error('');
-      process.exit(1);
+      console.error('ℹ️ Starting Threads MCP Server in Public-Read Mode (no Meta OAuth credentials set).');
+      console.error('   Public URL & keyword discovery tools are active. Set THREADS_APP_ID + THREADS_APP_SECRET (or THREADS_ACCESS_TOKEN + THREADS_USER_ID) for authenticated API tools.');
+      const server = new ThreadsMCPServer();
+      await server.run();
+      return;
     }
 
     const server = new ThreadsMCPServer();

@@ -71,6 +71,7 @@ export class OAuthServer {
               'threads_manage_insights',
               'threads_manage_replies',
               'threads_read_replies',
+              'threads_keyword_search',
             ],
             Math.random().toString(36).substring(7) // CSRF state
           );

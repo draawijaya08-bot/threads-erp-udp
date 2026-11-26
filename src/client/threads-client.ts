@@ -11,6 +11,7 @@ import {
   GetMediaParams,
   GetInsightsParams,
   GetRepliesParams,
+  SearchThreadsParams,
   ThreadsUserSchema,
   ThreadsMediaSchema,
   ThreadsInsightsSchema,
@@ -303,6 +304,40 @@ export class ThreadsClient {
       replyToId: threadId,
       replyControl,
     });
+  }
+
+  /**
+   * Search public threads by keyword or tag (requires threads_keyword_search permission)
+   */
+  async searchKeyword(params: SearchThreadsParams): Promise<ThreadsMedia[]> {
+    const defaultFields = [
+      'id',
+      'media_product_type',
+      'media_type',
+      'media_url',
+      'permalink',
+      'username',
+      'text',
+      'timestamp',
+    ];
+    const requestFields = params.fields || defaultFields;
+
+    const response = await this.client.get('/keyword_search', {
+      params: {
+        q: params.q,
+        search_type: params.searchType || 'TOP',
+        search_mode: params.searchMode || 'KEYWORD',
+        ...(params.mediaType && { media_type: params.mediaType }),
+        fields: requestFields.join(','),
+        limit: params.limit || 25,
+      },
+    });
+
+    if (!response.data.data) {
+      return [];
+    }
+
+    return response.data.data.map((item: unknown) => ThreadsMediaSchema.parse(item));
   }
 
   /**

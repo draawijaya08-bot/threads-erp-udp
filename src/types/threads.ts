@@ -138,3 +138,12 @@ export interface GetRepliesParams {
   fields?: string[];
   reverse?: boolean;
 }
+
+export interface SearchThreadsParams {
+  q: string;
+  searchType?: 'TOP' | 'RECENT';
+  searchMode?: 'KEYWORD' | 'TAG';
+  mediaType?: 'TEXT' | 'IMAGE' | 'VIDEO';
+  fields?: string[];
+  limit?: number;
+}

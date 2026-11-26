@@ -6,6 +6,7 @@ import {
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import { ThreadsClient } from './client/threads-client.js';
+import { discoverPublicThreads, fetchPublicPostUrl } from './utils/public-scraper.js';
 import { z } from 'zod';
 
 // Tool parameter schemas
@@ -54,6 +55,25 @@ const ReplyToThreadSchema = z.object({
   threadId: z.string().min(1),
   text: z.string().min(1),
   replyControl: z.enum(['everyone', 'accounts_you_follow', 'mentioned_only']).optional(),
+});
+
+const SearchKeywordSchema = z.object({
+  q: z.string().min(1),
+  searchType: z.enum(['TOP', 'RECENT']).optional(),
+  searchMode: z.enum(['KEYWORD', 'TAG']).optional(),
+  mediaType: z.enum(['TEXT', 'IMAGE', 'VIDEO']).optional(),
+  limit: z.number().min(1).max(100).optional(),
+  fields: z.array(z.string()).optional(),
+});
+
+const FetchPublicUrlSchema = z.object({
+  url: z.string().url(),
+});
+
+const DiscoverPublicThreadsSchema = z.object({
+  query: z.string().min(1),
+  limit: z.number().min(1).max(25).optional(),
+  enrichMetadata: z.boolean().optional(),
 });
 
 export class ThreadsMCPServer {
@@ -259,6 +279,84 @@ export class ThreadsMCPServer {
             required: ['threadId', 'text'],
           },
         },
+        {
+          name: 'threads_search_keyword',
+          description: 'Search public Threads posts by keyword or hashtag via official Meta Threads API (/keyword_search). Requires authenticated Meta OAuth token with threads_keyword_search permission.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              q: {
+                type: 'string',
+                description: 'Keyword or phrase to search on Threads (e.g., "claude code", "cursor prompt", "ui ux design")',
+              },
+              searchType: {
+                type: 'string',
+                enum: ['TOP', 'RECENT'],
+                description: 'Sort order: TOP (popular/relevant) or RECENT (newest). Default: TOP',
+              },
+              searchMode: {
+                type: 'string',
+                enum: ['KEYWORD', 'TAG'],
+                description: 'Treat query as general KEYWORD or topic TAG. Default: KEYWORD',
+              },
+              mediaType: {
+                type: 'string',
+                enum: ['TEXT', 'IMAGE', 'VIDEO'],
+                description: 'Optional media type filter',
+              },
+              limit: {
+                type: 'number',
+                description: 'Number of results (1-100, default: 25)',
+                minimum: 1,
+                maximum: 100,
+              },
+              fields: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional fields to retrieve',
+              },
+            },
+            required: ['q'],
+          },
+        },
+        {
+          name: 'threads_fetch_public_url',
+          description: 'Fetch full text, author, and metadata from a public Threads post URL (threads.com/@user/post/...) WITHOUT requiring Meta OAuth credentials.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              url: {
+                type: 'string',
+                description: 'Full public Threads post URL (e.g., https://www.threads.com/@username/post/SHORTCODE)',
+              },
+            },
+            required: ['url'],
+          },
+        },
+        {
+          name: 'threads_discover_public_posts',
+          description: 'Discover public Threads posts about a topic/keyword (coding, AI, prompts, UI/UX, bansos AI, etc.) directly from Threads.com WITHOUT requiring Meta OAuth credentials, optionally enriching each post with full metadata.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Short 1-2 word topic/keyword to search on Threads (e.g., "bansos ai", "shadcn", "openrouter", "claude skills")',
+              },
+              limit: {
+                type: 'number',
+                description: 'Max number of posts to return (1-25, default: 10)',
+                minimum: 1,
+                maximum: 25,
+              },
+              enrichMetadata: {
+                type: 'boolean',
+                description: 'If true, fetches each post URL directly to extract full post text and author handle',
+              },
+            },
+            required: ['query'],
+          },
+        },
       ];
 
       return { tools };
@@ -266,13 +364,61 @@ export class ThreadsMCPServer {
 
     // Handle tool calls
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      if (!this.client) {
-        throw new Error('Threads client not initialized. Please configure access token and user ID.');
-      }
-
       const { name, arguments: args } = request.params;
 
       try {
+        if (name === 'threads_fetch_public_url') {
+          const params = FetchPublicUrlSchema.parse(args);
+          const post = await fetchPublicPostUrl(params.url);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(post, null, 2),
+              },
+            ],
+          };
+        }
+
+        if (name === 'threads_discover_public_posts') {
+          const params = DiscoverPublicThreadsSchema.parse(args);
+          const links = await discoverPublicThreads(params.query, params.limit || 10);
+          if (params.enrichMetadata && links.length > 0) {
+            const enriched = await Promise.all(
+              links.map(async (item) => {
+                try {
+                  const meta = await fetchPublicPostUrl(item.url);
+                  return { ...item, ...meta };
+                } catch {
+                  return item;
+                }
+              })
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(enriched, null, 2),
+                },
+              ],
+            };
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(links, null, 2),
+              },
+            ],
+          };
+        }
+
+        if (!this.client) {
+          throw new Error(
+            'Threads API client not initialized. Set THREADS_APP_ID & THREADS_APP_SECRET (or THREADS_ACCESS_TOKEN & THREADS_USER_ID) in mcp_config.json, or use threads_discover_public_posts / threads_fetch_public_url which work without credentials.'
+          );
+        }
+
         switch (name) {
           case 'threads_get_profile': {
             const params = GetProfileSchema.parse(args);
@@ -393,6 +539,19 @@ export class ThreadsMCPServer {
                 {
                   type: 'text',
                   text: JSON.stringify(result, null, 2),
+                },
+              ],
+            };
+          }
+
+          case 'threads_search_keyword': {
+            const params = SearchKeywordSchema.parse(args);
+            const results = await this.client.searchKeyword(params);
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(results, null, 2),
                 },
               ],
             };
